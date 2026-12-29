@@ -33,7 +33,7 @@ The JSON request body is capped at 128 KiB; excessive context is rejected rather
 
 Malformed, oversized, incomplete or unavailable responses use a labeled local rule-based fallback. Raw provider errors and rejected output are not echoed. Standard assistant refusal fields and `content_filter` completion results instead produce a fixed refusal with no action. A well-formed refusal dominates incomplete, missing or tool-related finish metadata; it is not replaced by a local navigation proposal.
 
-Model-supplied tool calls and action fields are never executed or interpreted as authorization. The existing local request-based navigation proposal can still be returned on a normal answer or local fallback; it requires explicit confirmation and has no hardware execution path. The engine also rejects malformed custom-reasoner output and proposals lacking the strict confirmation flag. Returned text still passes through the existing English pattern-based harm filter. None of these mechanisms constitutes complete semantic safety.
+Model-supplied tool calls and action fields are never executed or interpreted as authorization. A local navigation proposal can still be returned for an explicit leading movement command on a normal answer or local fallback; recognized source questions suppress it. This limited [source-question and command routing](SOURCE_QUESTION_REASONING.md) is not general intent understanding. A proposal requires explicit confirmation and has no hardware execution path. The engine also rejects malformed custom-reasoner output and proposals lacking the strict confirmation flag. Returned text still passes through the existing English pattern-based harm filter. None of these mechanisms constitutes complete semantic safety.
 
 Configuring a provider still sends the request and selected private memory/source context to that provider. Obtain the appropriate consent, review retention and charges, and provision credentials separately before enabling it. This development work made no external model call and created no credential.
 
@@ -52,3 +52,9 @@ For saved experimental answers, the [offline evaluation report](SAVED_ANSWER_EVA
 uses this same checker while keeping human semantic judgments separate and binding
 reviews to the exact source/question/output. Missing outputs and reviews remain
 visible; successful inspection is not a model-quality or robot-safety pass.
+
+`python scripts/evaluate_semantic_support.py` separately exposes the remaining
+[semantic-support gap](SEMANTIC_SUPPORT_DIAGNOSTIC.md). Fourteen original fictional
+examples include contradicted and not-established answers with exact citations.
+The report preserves their actual mechanical acceptance, without calling it a
+semantic pass or an accuracy score.
