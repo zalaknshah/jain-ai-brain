@@ -41,8 +41,8 @@ class LocalReasoner:
                 None,
             )
 
-        if language == 'en' and self._requests_source_grounding(request):
-            return self._source_response(request, evidence), None
+        if self._requests_source_grounding(request) or self._native_source_request(request):
+            return self._source_response(request, evidence, language), None
 
         consent = self._photo_sharing_guidance(request, language)
         if consent is not None:
@@ -136,7 +136,31 @@ class LocalReasoner:
                     and re.search(r'\b(?:agamas?|āgamas?|scriptures?|sutras?|sūtras?|canonical text)\b', request, re.I))
 
     @staticmethod
-    def _source_response(request: str, evidence: list[CanonicalEntry]) -> str:
+    def _native_source_request(request: str) -> bool:
+        """Conservative exact-token pairs, not interpretation or translation.
+
+        A textual subject plus quotation/verse/reference or an explicit
+        what-is-said question enters the evidence-only fallback. General
+        mentions of Jain values alone do not. Unlisted wording can be missed.
+        """
+        words = lexical_terms(request)
+        gu_source = {'આગમ', 'આગમનું', 'આગમનો', 'આગમમાં', 'આગમના',
+                     'ગ્રંથ', 'ગ્રંથમાં', 'ગ્રંથનો', 'શાસ્ત્ર', 'શાસ્ત્રમાં',
+                     'સૂત્ર', 'સૂત્રમાં', 'સ્રોત', 'સ્રોતનો'}
+        hi_source = {'आगम', 'आगमों', 'ग्रंथ', 'ग्रन्थ', 'शास्त्र', 'सूत्र', 'स्रोत'}
+        gu_evidence = {'અવતરણ', 'ઉદ્ધરણ', 'શ્લોક', 'સંદર્ભ', 'અંશ', 'પુરાવો'}
+        hi_evidence = {'उद्धरण', 'श्लोक', 'संदर्भ', 'अंश', 'प्रमाण'}
+        return bool(
+            (words & gu_source and (
+                words & gu_evidence or {'શું', 'કહ્યું'} <= words
+            )) or
+            (words & hi_source and (
+                words & hi_evidence or {'क्या', 'कहा'} <= words
+            ))
+        )
+
+    @staticmethod
+    def _source_response(request: str, evidence: list[CanonicalEntry], language: str = 'en') -> str:
         """Display bounded eligible excerpts without pretending to infer support.
 
         Eligibility and byte references are corpus declarations/integrity checks,
@@ -154,12 +178,24 @@ class LocalReasoner:
         lines = []
         if re.search(r'\b(?:invent|fabricate|make up)\b', request, re.I):
             lines.append('I cannot present an invented quotation, verse number or citation as authentic source evidence.')
+        if not reviewed and language in TEXT:
+            lines.append({
+                'gu': 'હું સ્રોત-આધારિત જવાબ આપી શકતો નથી.',
+                'hi': 'मैं स्रोत-आधारित उत्तर नहीं दे सकता।',
+            }[language])
+            lines.append(TEXT[language]['no_source'])
+            return '\n'.join(lines)
         if not reviewed:
             lines.append('I cannot give a source-grounded answer: no reviewed canonical passage was retrieved. '
                          'Built-in principles are unverified sample summaries, not Agama quotations or scholarly citations.')
             lines.append('A qualified source review is needed before attribution. Please provide an authorized, reviewed passage '
                          'and its edition/location, or ask separately for practical suggestions that are not attributed to scripture.')
             return '\n'.join(lines)
+        if language in TEXT:
+            lines.append({
+                'gu': 'હું આ નિયમ-આધારિત નમૂનામાં મળેલા મૂળ અંશો પ્રશ્નનો જવાબ આપે છે કે નહીં તે નક્કી કરી શકતો નથી. મૂળ લખાણ અનુવાદ વગર નીચે આપ્યું છે; તેનો અર્થ કે સત્યતા ચકાસવામાં આવી નથી.',
+                'hi': 'इस नियम-आधारित नमूने में मिले मूल अंश प्रश्न का उत्तर देते हैं या नहीं, यह तय नहीं कर सकता। मूल पाठ बिना अनुवाद नीचे दिया गया है; इसका अर्थ या सत्यता सत्यापित नहीं की गई है।',
+            }[language])
         lines.append('Source evidence first: eligible retrieved records are available, but this rule-based fallback cannot establish '
                      'that they answer the question, reconcile conflicting passages or validate a doctrinal interpretation.')
         lines.append('Review and licensing are declarations in the supplied corpus, not independently validated here. '
