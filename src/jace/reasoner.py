@@ -11,6 +11,7 @@ from .model_transport import BoundedModelOpener, model_endpoint as _model_endpoi
 from .models import ActionProposal, CanonicalEntry, EthicalAssessment, Memory, Perspective
 from .practical import plan_for
 from .language_support import TEXT, response_language
+from .text import lexical_terms
 from .model_output import check_model_output, checked_text, citation_records, strict_json, source_integrity_reference
 
 
@@ -43,6 +44,10 @@ class LocalReasoner:
         if language == 'en' and self._requests_source_grounding(request):
             return self._source_response(request, evidence), None
 
+        consent = self._photo_sharing_guidance(request, language)
+        if consent is not None:
+            return consent, None
+
         plan = plan_for(request)
         if plan is not None:
             response = ((translated['plan'] + plan.name + translated['notice']) if translated else
@@ -62,6 +67,46 @@ class LocalReasoner:
                 "This fixed plan has not interpreted or reconciled them; check whether they change the suggestions."
             ))
         return response, None if plan is not None or translated else self._action_for(request)
+
+    @staticmethod
+    def _photo_sharing_guidance(request: str, language: str) -> str | None:
+        """Bounded advisory text: lexical media/sharing cues, not consent inference.
+
+        The fallback has no verified consent record. It must never grant, verify,
+        extend or revoke another person's permission, even when reported by the
+        caller. The fixed conditional advice cannot authorize an external action.
+        """
+        words = lexical_terms(request)
+        media = {
+            'photo', 'photos', 'picture', 'pictures', 'image', 'images', 'video', 'videos',
+            'ફોટો', 'ફોટા', 'તસવીર', 'તસવીરો', 'વિડિયો', 'વીડિયો',
+            'फोटो', 'तस्वीर', 'तस्वीरें', 'चित्र', 'वीडियो',
+        }
+        sharing = {
+            'share', 'shares', 'sharing', 'shared', 'send', 'sending', 'post', 'posting',
+            'publish', 'publishing', 'forward', 'forwarding', 'upload', 'uploading',
+            'શેર', 'મોકલું', 'મોકલો', 'મોકલવા', 'મોકલવાની', 'મોકલવું', 'પોસ્ટ', 'વહેંચવું',
+            'शेयर', 'साझा', 'भेजूँ', 'भेजूं', 'भेजना', 'भेजें', 'पोस्ट', 'प्रकाशित',
+        }
+        if not words & media or not words & sharing:
+            return None
+        if language == 'gu':
+            return ('આ નિયમ-આધારિત સલાહ છે; હું કોઈની સંમતિ ચકાસી કે આપી શકતો નથી. '
+                    'સંમતિ સ્પષ્ટ ન હોય તો વ્યક્તિને સીધું પૂછો અને જવાબ મળે ત્યાં સુધી રાહ જુઓ. '
+                    'મંજૂરી મળે તો ફક્ત તેમણે સ્પષ્ટ મંજૂરી આપેલા લોકો સાથે શેર કરો. '
+                    'સંમતિ ન આપી હોય અથવા પાછી ખેંચી હોય તો શેર ન કરો. '
+                    'બીજી વ્યક્તિની મંજૂરી આપમેળે તેમની સંમતિ નથી.')
+        if language == 'hi':
+            return ('यह नियम-आधारित सलाह है; मैं किसी की सहमति सत्यापित नहीं कर सकता या दे नहीं सकता। '
+                    'यदि सहमति स्पष्ट नहीं है तो व्यक्ति से सीधे पूछें और जवाब मिलने तक प्रतीक्षा करें। '
+                    'अनुमति मिलने पर केवल उन्हीं लोगों के साथ जिनकी उन्होंने स्पष्ट अनुमति दी है, साझा करें। '
+                    'यदि उन्होंने सहमति नहीं दी या वापस ले ली तो साझा न करें। '
+                    'किसी दूसरे व्यक्ति की अनुमति अपने आप उनकी सहमति नहीं है।')
+        return ('This is rule-based guidance; I cannot verify or give someone else’s consent. '
+                'If permission is unclear, ask the person directly and wait for their answer. '
+                'If they agree, share only with the audience they explicitly agreed to. '
+                'If they have refused or withdrawn consent, do not share. '
+                'Someone else’s permission does not automatically establish their consent.')
 
     @staticmethod
     def _requests_source_grounding(request: str) -> bool:
