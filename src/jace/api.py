@@ -75,6 +75,7 @@ class JaceHandler(BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:
         self._engine_stack = ExitStack()
         self._engine_admitted = False
+        self._response_finalized = False
         self._read_lock = Lock()
         self._read_complete = False
         self._read_expired = False
@@ -162,15 +163,29 @@ class JaceHandler(BaseHTTPRequestHandler):
     @property
     def engine(self) -> CognitiveEngine:
         # Every engine-backed route reaches this only after authorization and
-        # request reads. Hold one admission through all calls in this handler,
-        # including think + optional learning; never enqueue a later write.
+        # request reads. Hold one admission through all engine calls and response
+        # serialization, including think + optional learning; never queue a write.
+        if self._response_finalized:
+            raise RuntimeError('engine access is not allowed after response finalization')
         if not self._engine_admitted:
             self._engine_stack.enter_context(self.server.engine.request_admission())
             self._engine_admitted = True
         return self.server.engine
 
     def _send(self, status: int, payload: object, *, retry_after: int | None = None) -> None:
+        if self._response_finalized:
+            raise ConnectionError('a response has already been finalized')
+        # Freeze the complete response under admission. No live engine data may
+        # be serialized after another operation starts. Release before any wire
+        # output so a completed client response cannot precede lock release, and
+        # a slow/disconnected reader does not reserve the engine. Connection
+        # limits still apply; this does not cancel or retry accepted mutations.
         data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self._response_finalized = True
+        try:
+            self._engine_stack.close()
+        finally:
+            self._engine_admitted = False
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
@@ -272,7 +287,7 @@ class JaceHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == '/health':
             # Public liveness must not reveal private memory/graph statistics.
-            self._send(200, {'status': 'ok', 'service': 'jace', 'authorization_configured': self.server.authorization.enabled, 'memory_scope_protocol': 1, 'memory_management_protocol': 1, 'cleaning_planner_protocol': 1, 'wardrobe_planner_protocol': 1, 'context_review_protocol': 1, 'dispute_preparation_protocol': 1})
+            self._send(200, {'status': 'ok', 'service': 'jace', 'authorization_configured': self.server.authorization.enabled, 'memory_scope_protocol': 1, 'memory_management_protocol': 1, 'cleaning_planner_protocol': 1, 'wardrobe_planner_protocol': 1, 'wardrobe_derivation_protocol': 1, 'reflection_prompt_protocol': 1, 'context_review_protocol': 1, 'context_evidence_protocol': 1, 'dispute_preparation_protocol': 1})
             return
         subject = self._authorize()
         if subject is None:
@@ -494,13 +509,14 @@ class JaceHandler(BaseHTTPRequestHandler):
                 self._send(201 if memory else 422, {'memory': memory.to_dict() if memory else None, 'notes': notes})
                 return
             if self.path == '/v1/plans/wardrobe':
-                self._body_keys(body, {'user_id', 'memory_scope', 'inventory_memory_id', 'expected_inventory_revision'})
+                self._body_keys(body, {'user_id', 'memory_scope', 'inventory_memory_id', 'expected_inventory_revision', 'include_derivation'})
                 if 'expected_inventory_revision' in body:
                     validate_memory_revision(body['expected_inventory_revision'])
                 if 'inventory_memory_id' in body and body['inventory_memory_id'] is None:
                     raise ValueError('inventory_memory_id must be omitted or a positive integer, not null')
                 self._send(200, self.engine.plan_wardrobe(subject, memory_scope=body.get('memory_scope', DEFAULT_SCOPE),
-                    inventory_memory_id=body.get('inventory_memory_id'), expected_inventory_revision=body.get('expected_inventory_revision')))
+                    inventory_memory_id=body.get('inventory_memory_id'), expected_inventory_revision=body.get('expected_inventory_revision'),
+                    include_derivation=body.get('include_derivation', False)))
                 return
             if self.path == '/v1/cleaning-profiles':
                 self._body_keys(body, {'user_id', 'profile', 'memory_scope', 'expires_at', 'confirm_save'})
