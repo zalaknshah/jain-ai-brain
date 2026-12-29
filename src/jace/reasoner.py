@@ -42,7 +42,15 @@ class LocalReasoner:
             )
 
         if self._requests_source_grounding(request) or self._native_source_request(request):
-            return self._source_response(request, evidence, language), None
+            answer = self._source_response(request, evidence, language)
+            consent = self._separate_photo_sharing_question(request, language)
+            if consent is not None:
+                label = {
+                    'gu': 'અલગ વ્યવહારુ સલાહ (સ્રોતમાંથી કાઢેલી નથી):',
+                    'hi': 'अलग व्यावहारिक सलाह (स्रोत से निकाली नहीं गई):',
+                }.get(language, 'Separate practical guidance (not derived from the source):')
+                answer += "\n\n" + label + "\n" + consent
+            return answer, None
 
         consent = self._photo_sharing_guidance(request, language)
         if consent is not None:
@@ -107,6 +115,32 @@ class LocalReasoner:
                 'If they agree, share only with the audience they explicitly agreed to. '
                 'If they have refused or withdrawn consent, do not share. '
                 'Someone else’s permission does not automatically establish their consent.')
+
+    @classmethod
+    def _separate_photo_sharing_question(cls, request: str, language: str) -> str | None:
+        """Recognize an explicitly separate personal sharing question.
+
+        This is a bounded lexical distinction, not interpretation of scripture,
+        consent or general intent. A source-only question stays evidence-only.
+        """
+        for clause in re.findall(r'[^.!?;।！？；]+(?:[.!?;।！？；]+|$)', request):
+            clause = clause.strip()
+            if not clause.endswith(('?', '？')):
+                continue
+            if cls._requests_source_grounding(clause) or cls._native_source_request(clause):
+                continue
+            words = lexical_terms(clause)
+            if language == 'gu':
+                explicit = bool(words & {'કરું', 'મોકલું'} or {'શું', 'હું'} <= words)
+            elif language == 'hi':
+                explicit = bool(words & {'करूँ', 'करूं', 'भेजूँ', 'भेजूं'} or {'क्या', 'मैं'} <= words)
+            else:
+                explicit = bool(re.match(r'^(?:also[,:]?\s+)?(?:may|can|could|should|would)\s+(?:i|we)\b', clause, re.I))
+            if explicit:
+                consent = cls._photo_sharing_guidance(clause, language)
+                if consent is not None:
+                    return consent
+        return None
 
     @staticmethod
     def _requests_source_grounding(request: str) -> bool:
