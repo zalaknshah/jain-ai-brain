@@ -25,6 +25,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="jace", description="Jain AI Cognitive Engine")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("health")
+    explain = sub.add_parser('explain-search', help='stateless lexical match diagnostics; no answer, model or memory')
+    query_input = explain.add_mutually_exclusive_group(required=True)
+    query_input.add_argument('query', nargs='?', help='lexical query; command history may retain it')
+    query_input.add_argument('--stdin', action='store_true', help='read a bounded JSON query from stdin instead of process arguments')
+    explain.add_argument('--limit', default='5')
+    explain.add_argument('--passages-only', action='store_true', help='rank only principle-field lexical matches, not metadata')
+    explain.add_argument('--corpus', help='explicit existing canonical corpus path; configuration is ignored')
+    explain.add_argument('--allow-local-disclosure', action='store_true', required=True,
+                         help='allow matched query terms and source IDs on stdout; terminal may retain them')
     sub.add_parser("source-capabilities", help="read-only source IO platform prerequisites; no engine, source files or database")
     study = sub.add_parser('source-study', help='private read-only source inspection from JSON stdin; no canonical admission, engine or provider')
     study.add_argument('--stdin', action='store_true', required=True, help='read a bounded lookup/search JSON request; terminal output may be retained')
@@ -41,6 +50,11 @@ def main() -> None:
     fresh.add_argument('--review-noncandidates', action='store_true', help='allow private review of noncandidate units; not scholarly validation')
     dispute = sub.add_parser('prepare-dispute', help='stateless local discussion worksheet from bounded JSON stdin; no memory or provider')
     dispute.add_argument('--stdin', action='store_true', required=True, help='read an explicit JSON worksheet from stdin; input/output may be retained by your terminal')
+    wardrobe_preview = sub.add_parser('preview-wardrobe', help='stateless review of an explicit inventory; no memory, corpus or model')
+    wardrobe_preview.add_argument('--stdin', action='store_true', required=True,
+                                  help='read a bounded JSON inventory from stdin')
+    wardrobe_preview.add_argument('--allow-local-disclosure', action='store_true', required=True,
+                                  help='allow inventory labels, declarations and checklist on stdout; terminal may retain them')
     ask = sub.add_parser("ask")
     ask.add_argument("input")
     ask.add_argument("--user", default="local-user")
@@ -173,9 +187,69 @@ def main() -> None:
             parser.exit(2, str(error) + '\n')
         sys.stdout.write(serialized)
         return
+    if args.command == 'preview-wardrobe':
+        from .wardrobe import build_wardrobe_plan
+        from .model_output import strict_json
+        try:
+            raw = sys.stdin.buffer.read(65537)
+            if len(raw) > 65536:
+                raise ValueError('inventory input exceeds byte budget')
+            inventory = strict_json(raw.decode('utf-8', errors='strict'))
+            result = build_wardrobe_plan(inventory)
+            result['mode'] = 'stateless_preview'
+            result['inventory_saved'] = False
+            serialized = json.dumps(result, indent=2, ensure_ascii=False) + '\n'
+            if len(serialized.encode('utf-8')) > 131072:
+                raise ValueError('inventory preview exceeds output budget')
+        except (ValueError, OSError, TypeError):
+            parser.exit(2, 'Invalid or unavailable inventory input; no preview returned.\n')
+        try:
+            sys.stdout.write(serialized)
+            sys.stdout.flush()
+        except OSError:
+            parser.exit(2, 'Unable to write inventory preview; output may be incomplete.\n')
+        return
     if args.command == "source-capabilities":
         from .source_bundle import source_platform_capabilities
         print(json.dumps(source_platform_capabilities(), indent=2))
+        return
+    if args.command == 'explain-search':
+        from .canonical import CanonicalStore
+        from .retrieval_limits import query_terms, result_limit
+        from .model_output import strict_json
+        try:
+            if args.stdin:
+                raw = sys.stdin.buffer.read(65537)
+                if len(raw) > 65536:
+                    raise ValueError('query input exceeds byte budget')
+                payload = strict_json(raw.decode('utf-8', errors='strict'))
+                if not isinstance(payload, dict) or set(payload) != {'query'}:
+                    raise ValueError('query input requires only query')
+                args.query = payload['query']
+            query_terms(args.query)
+            args.limit = int(args.limit)
+            result_limit(args.limit)
+            if args.corpus is not None and not args.corpus.strip():
+                raise ValueError('empty explicit corpus path')
+            corpus = CanonicalStore(args.corpus if args.corpus is not None else '')
+            hits = corpus.search_explained(args.query, args.limit, passages_only=args.passages_only)
+            result = {'mode': 'lexical-only', 'semantic_support_verified': False,
+                      'runtime_admitted': False,
+                      'hits': [{'entry_id': hit.entry.entry_id, 'score': hit.score,
+                                'matched_terms': hit.matched_terms,
+                                'field_matches': dict(hit.field_matches)} for hit in hits]}
+            if args.passages_only:
+                result['search_fields'] = ['principle']
+            serialized = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
+            if len(serialized.encode('utf-8')) > 1024 * 1024:
+                raise ValueError('explanation exceeds output budget')
+        except (ValueError, OSError, TypeError):
+            parser.exit(2, 'Invalid or unavailable retrieval input; no diagnostic output returned.\n')
+        try:
+            sys.stdout.write(serialized)
+            sys.stdout.flush()
+        except OSError:
+            parser.exit(2, 'Unable to write retrieval diagnostics; output may be incomplete.\n')
         return
     if args.command == "serve":
         serve()
